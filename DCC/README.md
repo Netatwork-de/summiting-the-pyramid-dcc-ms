@@ -40,6 +40,10 @@ python3 coveragecalculator.py test_analytics/microsoft
 
 Sentinel and Defender KQL query text is preserved, and predicate field references are extracted for the existing DCC scoring pipeline. KQL query logic itself is not semantically evaluated; Microsoft analytic scores therefore represent extracted-field scoring, not a validation of the detection logic.
 
+The adapter recognizes the published Defender XDR advanced-hunting tables and reads Sentinel/Log Analytics table references generically, so built-in connector tables aren't limited to a hard-coded allowlist. It extracts fields used in predicates, join keys, and `extend`/`let` aliases. Table-specific schema validation is not performed because Sentinel table availability and connector schemas vary by workspace.
+
+The table coverage follows Microsoft's [Defender XDR advanced-hunting schema](https://learn.microsoft.com/en-us/defender-xdr/advanced-hunting-schema-tables) and [Azure Monitor Logs table reference](https://learn.microsoft.com/en-us/azure/azure-monitor/reference/tables-category).
+
 For example, process the SigmaHQ Windows process-access rules directly from GitHub:
 
 ```sh

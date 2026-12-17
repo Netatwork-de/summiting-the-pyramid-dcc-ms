@@ -13,6 +13,7 @@ _KQL_STRING_OR_COMMENT = re.compile(
     re.DOTALL,
 )
 _KQL_IDENTIFIER = re.compile(r"\b[A-Za-z_][A-Za-z0-9_]*\b")
+_KQL_FIELD_REFERENCE = re.compile(r"(?<![\w$])(?:[A-Za-z_][A-Za-z0-9_]*\.)*[A-Za-z_][A-Za-z0-9_]*")
 _KQL_STOPWORDS = {
     "and",
     "ago",
@@ -59,13 +60,131 @@ _KQL_FUNCTIONS = {
     "toupper",
     "tostring",
 }
+_KQL_PIPE_OPERATORS = {
+    "as",
+    "consume",
+    "count",
+    "distinct",
+    "evaluate",
+    "extend",
+    "facet",
+    "find",
+    "fork",
+    "getschema",
+    "invoke",
+    "join",
+    "limit",
+    "lookup",
+    "make-series",
+    "mv-apply",
+    "mv-expand",
+    "order",
+    "parse",
+    "partition",
+    "project",
+    "project-away",
+    "project-keep",
+    "project-rename",
+    "project-reorder",
+    "render",
+    "sample",
+    "search",
+    "serialize",
+    "sort",
+    "summarize",
+    "take",
+    "top",
+    "top-hitters",
+    "union",
+    "where",
+}
+_DEFENDER_XDR_TABLES = (
+    "AADSignInEventsBeta",
+    "AADSpnSignInEventsBeta",
+    "AgentsInfo",
+    "AlertEvidence",
+    "AlertInfo",
+    "BehaviorEntities",
+    "BehaviorInfo",
+    "CallActivityEvents",
+    "CampaignInfo",
+    "CloudAppEvents",
+    "CloudAuditEvents",
+    "CloudDnsEvents",
+    "CloudKeyVaultEvents",
+    "CloudPolicyEnforcementEvents",
+    "CloudProcessEvents",
+    "CloudStorageAggregatedEvents",
+    "DataSecurityBehaviors",
+    "DataSecurityEvents",
+    "DeviceBaselineComplianceAssessment",
+    "DeviceBaselineComplianceAssessmentKB",
+    "DeviceBaselineComplianceProfiles",
+    "DeviceEvents",
+    "DeviceFileCertificateInfo",
+    "DeviceFileEvents",
+    "DeviceImageLoadEvents",
+    "DeviceInfo",
+    "DeviceLogonEvents",
+    "DeviceNetworkEvents",
+    "DeviceNetworkInfo",
+    "DeviceProcessEvents",
+    "DeviceRegistryEvents",
+    "DeviceTvmBrowserExtensions",
+    "DeviceTvmBrowserExtensionsKB",
+    "DeviceTvmCertificateInfo",
+    "DeviceTvmHardwareFirmware",
+    "DeviceTvmInfoGathering",
+    "DeviceTvmInfoGatheringKB",
+    "DeviceTvmSecureConfigurationAssessment",
+    "DeviceTvmSecureConfigurationAssessmentKB",
+    "DeviceTvmSoftwareEvidenceBeta",
+    "DeviceTvmSoftwareInventory",
+    "DeviceTvmSoftwareVulnerabilities",
+    "DeviceTvmSoftwareVulnerabilitiesKB",
+    "DisruptionAndResponseEvents",
+    "EmailAttachmentInfo",
+    "EmailEvents",
+    "EmailPostDeliveryEvents",
+    "EmailUrlInfo",
+    "EntraIdSignInEvents",
+    "EntraIdSpnSignInEvents",
+    "ExposureGraphEdges",
+    "ExposureGraphNodes",
+    "FileMaliciousContentInfo",
+    "GraphAPIAuditEvents",
+    "IdentityAccountInfo",
+    "IdentityDirectoryEvents",
+    "IdentityEvents",
+    "IdentityInfo",
+    "IdentityLogonEvents",
+    "IdentityQueryEvents",
+    "MessageContents",
+    "MessageEvents",
+    "MessagePostDeliveryEvents",
+    "MessageUrlInfo",
+    "OAuthAppInfo",
+    "UrlClickEvents",
+)
+_DEFENDER_XDR_TABLE_NAMES = frozenset(table.lower() for table in _DEFENDER_XDR_TABLES)
+_DEFENDER_XDR_TABLE_LOOKUP = {table.lower(): table for table in _DEFENDER_XDR_TABLES}
 _TABLE_LOGSOURCES = {
     "deviceprocessevents": ("process_creation", "", "windows"),
     "devicenetworkevents": ("network_connection", "", "windows"),
     "devicefileevents": ("file_event", "", "windows"),
     "deviceregistryevents": ("registry_event", "", "windows"),
     "devicelogonevents": ("logon", "", "windows"),
+    "deviceevents": ("", "", "windows"),
     "securityevent": ("", "security", "windows"),
+    "commonsecuritylog": ("", "cef", ""),
+    "syslog": ("", "syslog", "linux"),
+    "azureactivity": ("", "azureactivity", ""),
+    "asimprocesseventlogs": ("process_creation", "", ""),
+    "asimauthenticationeventlogs": ("logon", "", ""),
+    "asimnetworksessionlogs": ("network_connection", "", ""),
+    "asimdnsactivitylogs": ("dns_query", "", ""),
+    "asimfileeventlogs": ("file_event", "", ""),
+    "asimregistryeventlogs": ("registry_event", "", ""),
     "_asim_processevent": ("process_creation", "", "windows"),
     "_asim_networksession": ("network_connection", "", "windows"),
     "_asim_fileevent": ("file_event", "", "windows"),
@@ -161,7 +280,8 @@ def _normalize_microsoft_rule(path: Path, raw: dict[str, Any]) -> dict[str, Any]
         or path.stem
     )
     technique_ids = _extract_technique_ids(properties)
-    category, service, product = _infer_logsource(query)
+    tables = extract_kql_tables(query)
+    category, service, product = _infer_logsource(query, tables)
     expression = (
         {
             "type": "and",
@@ -189,13 +309,14 @@ def _normalize_microsoft_rule(path: Path, raw: dict[str, Any]) -> dict[str, Any]
         },
         "detection_block_order": ["query"],
         "detection_query": query,
+        "detection_tables": tables,
         "detection_source_format": _source_format(raw),
         "detection_status": _rule_status(properties),
         "detection_description": str(
             properties.get("description") or raw.get("description") or ""
         ),
         "detection_score_note": (
-            "Microsoft KQL logic is not evaluated; scores use extracted predicate fields."
+            "Microsoft KQL logic is not evaluated; scores use extracted predicate, join, and projected source fields."
         ),
     }
 
@@ -265,37 +386,149 @@ def _extract_technique_ids(properties: dict[str, Any]) -> list[str]:
     return technique_ids
 
 
-def _infer_logsource(query: str) -> tuple[str, str, str]:
-    for table, logsource in _TABLE_LOGSOURCES.items():
-        if re.search(rf"(?<![\w]){re.escape(table)}(?![\w])", query, re.I):
+def _infer_logsource(query: str, tables: list[str]) -> tuple[str, str, str]:
+    for table in tables:
+        logsource = _TABLE_LOGSOURCES.get(table.lower())
+        if logsource:
             return logsource
+    if any(table.lower() in _DEFENDER_XDR_TABLE_NAMES and table.lower().startswith("device") for table in tables):
+        return "", "", "windows"
     return "", "", ""
 
 
+def _strip_kql_strings_and_comments(query: str) -> str:
+    return _KQL_STRING_OR_COMMENT.sub(" ", query)
+
+
+def extract_kql_tables(query: str) -> list[str]:
+    """Extract KQL source table names without requiring a Sentinel table allowlist."""
+    sanitized = _strip_kql_strings_and_comments(query)
+    let_names = {
+        match.group(1).lower()
+        for match in re.finditer(r"\blet\s+([A-Za-z_][A-Za-z0-9_]*)\s*=", sanitized, re.I)
+    }
+    candidates: list[tuple[int, str]] = []
+
+    def add_candidate(candidate: str, position: int) -> None:
+        table = candidate.strip()
+        if table:
+            candidates.append((position, table))
+
+    for segment in re.finditer(r"[^|;]+", sanitized):
+        source = _KQL_IDENTIFIER.search(segment.group())
+        if source and source.group().lower() not in _KQL_PIPE_OPERATORS | {"let"}:
+            add_candidate(source.group(), segment.start() + source.start())
+
+    for match in re.finditer(
+        r"\blet\s+[A-Za-z_][A-Za-z0-9_]*\s*=\s*(?:\(\s*)?([A-Za-z_][A-Za-z0-9_]*)",
+        sanitized,
+        re.I,
+    ):
+        candidate = match.group(1)
+        if candidate.lower() not in _KQL_FUNCTIONS | _KQL_STOPWORDS | _KQL_PIPE_OPERATORS:
+            add_candidate(candidate, match.start(1))
+
+    for match in re.finditer(
+        r"\b(?:join|lookup)(?:\s+kind\s*=\s*\w+)?\s*(?:\(\s*)?([A-Za-z_][A-Za-z0-9_]*)",
+        sanitized,
+        re.I,
+    ):
+        candidate = match.group(1)
+        if candidate.lower() not in _KQL_PIPE_OPERATORS | _KQL_STOPWORDS:
+            add_candidate(candidate, match.start(1))
+
+    for match in re.finditer(r"\bunion\b([^|]*)", sanitized, re.I):
+        arguments = re.sub(r"\b(?:kind\s*=\s*)?(?:inner|outer|isfuzzy\s*=\s*\w+)\b", " ", match.group(1), flags=re.I)
+        arguments = re.sub(r"\bwithsource\s*=\s*\w+", " ", arguments, flags=re.I)
+        for candidate in _KQL_IDENTIFIER.finditer(arguments):
+            if candidate.group().lower() not in _KQL_PIPE_OPERATORS | _KQL_STOPWORDS:
+                add_candidate(candidate.group(), match.start(1) + candidate.start())
+
+    tables: list[str] = []
+    for _, candidate in sorted(candidates):
+        if candidate.lower() in let_names:
+            continue
+        table = _DEFENDER_XDR_TABLE_LOOKUP.get(candidate.lower(), candidate)
+        if table.lower() not in {existing.lower() for existing in tables}:
+            tables.append(table)
+    return tables
+
+
 def extract_kql_predicate_fields(query: str) -> list[str]:
-    without_strings = _KQL_STRING_OR_COMMENT.sub(
-        lambda match: " " if match.group().startswith("//") else " ",
-        query,
-    )
+    without_strings = _strip_kql_strings_and_comments(query)
     predicates = re.findall(
-        r"(?:^|\|)\s*where\b(.*?)(?=\||$)",
+        r"(?:^|\|)\s*where\b(.*?)(?=[|;]|$)",
         without_strings,
         flags=re.IGNORECASE | re.DOTALL,
     )
+    aliases: dict[str, list[str]] = {}
+    for match in re.finditer(
+        r"\bextend\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)(?=\||$)",
+        without_strings,
+        flags=re.IGNORECASE | re.DOTALL,
+    ):
+        aliases[match.group(1).lower()] = _expression_field_names(match.group(2))
+
+    let_names = {
+        match.group(1).lower()
+        for match in re.finditer(r"\blet\s+([A-Za-z_][A-Za-z0-9_]*)\s*=", without_strings, re.I)
+    }
     fields: list[str] = []
     for predicate in predicates:
-        predicate = re.sub(r"\)\s+on\s+[\w, ]+", " ", predicate, flags=re.IGNORECASE)
-        for match in _KQL_IDENTIFIER.finditer(predicate):
-            field = match.group()
-            normalized = field.lower()
-            following = predicate[match.end():].lstrip()
-            if normalized in _KQL_STOPWORDS or normalized in _KQL_FUNCTIONS:
-                continue
-            if following.startswith("("):
-                continue
-            if field not in fields:
-                fields.append(field)
+        for field in _expression_field_names(predicate):
+            if field.lower() not in let_names:
+                _append_expanded_field(field, aliases, fields)
+
+    for match in re.finditer(r"\bjoin\b.*?\bon\b(.*?)(?=\||$)", without_strings, re.I | re.S):
+        for field in _expression_field_names(match.group(1)):
+            if field.lower() not in let_names:
+                _append_expanded_field(field, aliases, fields)
+
+    for definition in re.finditer(r"\blet\s+[A-Za-z_][A-Za-z0-9_]*\s*=\s*(.*?);", without_strings, re.I | re.S):
+        for projection in re.finditer(r"\b(?:project|distinct)\b(.*?)(?=\||;|$)", definition.group(1), re.I | re.S):
+            for field in _expression_field_names(projection.group(1)):
+                if field.lower() not in let_names:
+                    _append_expanded_field(field, aliases, fields)
     return fields
+
+
+def _expression_field_names(expression: str) -> list[str]:
+    fields: list[str] = []
+    for match in _KQL_FIELD_REFERENCE.finditer(expression):
+        field = match.group()
+        normalized = field.rsplit(".", 1)[-1].lower()
+        following = expression[match.end():].lstrip()
+        if normalized in _KQL_STOPWORDS | _KQL_PIPE_OPERATORS or normalized in _KQL_FUNCTIONS:
+            continue
+        if following.startswith("("):
+            continue
+        if normalized in {"left", "right"}:
+            continue
+        if field not in fields:
+            fields.append(field)
+    return fields
+
+
+def _append_expanded_field(field: str, aliases: dict[str, list[str]], output: list[str]) -> None:
+    _append_expanded_field_once(field, aliases, output, set())
+
+
+def _append_expanded_field_once(
+    field: str,
+    aliases: dict[str, list[str]],
+    output: list[str],
+    visited_aliases: set[str],
+) -> None:
+    alias_key = field.lower()
+    alias_fields = aliases.get(alias_key)
+    if alias_fields:
+        if alias_key in visited_aliases:
+            return
+        visited_aliases.add(alias_key)
+        for nested_field in alias_fields:
+            _append_expanded_field_once(nested_field, aliases, output, visited_aliases)
+    elif field not in output:
+        output.append(field)
 
 
 _BICEP_TOKEN = re.compile(

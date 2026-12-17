@@ -1,0 +1,51 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "parameters": {
+    "workspace": {
+      "type": "String"
+    }
+  },
+  "resources": [
+    {
+      "type": "Microsoft.OperationalInsights/workspaces/providers/alertRules",
+      "apiVersion": "2023-12-01-preview",
+      "kind": "Scheduled",
+      "name": "[concat(parameters('workspace'),'/Microsoft.SecurityInsights/00000000-0000-4000-8000-000000000105')]",
+      "properties": {
+        "displayName": "Benchmark - LDAP Query Domain Group Enumeration",
+        "description": "Detects LDAP queries that enumerate Active Directory groups.",
+        "enabled": true,
+        "severity": "Medium",
+        "queryFrequency": "PT1H",
+        "queryPeriod": "PT1H",
+        "triggerOperator": "GreaterThan",
+        "triggerThreshold": 0,
+        "query": "IdentityQueryEvents\n| where Timestamp > ago(1h)\n| where Protocol =~ \"LDAP\"\n| where QueryType =~ \"QueryGroup\"\n| where Query has_any (\"objectCategory=group\", \"objectClass=group\")\n| where isnotempty(QueryTarget)\n| project Timestamp, DeviceName, AccountName, AccountDomain, QueryType, QueryTarget, Query, DestinationDeviceName, IPAddress",
+        "suppressionDuration": "PT1H",
+        "suppressionEnabled": false,
+        "incidentConfiguration": {
+          "createIncident": true,
+          "groupingConfiguration": {
+            "enabled": false,
+            "reopenClosedIncident": false,
+            "lookbackDuration": "PT5H",
+            "matchingMethod": "Selected",
+            "groupByEntities": [],
+            "groupByAlertDetails": [],
+            "groupByCustomDetails": []
+          }
+        },
+        "eventGroupingSettings": {
+          "aggregationKind": "SingleAlert"
+        },
+        "tactics": [
+          "Discovery"
+        ],
+        "techniques": [
+          "T1069.002"
+        ]
+      }
+    }
+  ]
+}

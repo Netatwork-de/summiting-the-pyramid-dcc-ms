@@ -1,0 +1,51 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "parameters": {
+    "workspace": {
+      "type": "String"
+    }
+  },
+  "resources": [
+    {
+      "type": "Microsoft.OperationalInsights/workspaces/providers/alertRules",
+      "apiVersion": "2023-12-01-preview",
+      "kind": "Scheduled",
+      "name": "[concat(parameters('workspace'),'/Microsoft.SecurityInsights/00000000-0000-4000-8000-000000000103')]",
+      "properties": {
+        "displayName": "Benchmark - Upload Tool to Cloud Storage",
+        "description": "Detects known transfer utilities connecting to common cloud storage destinations.",
+        "enabled": true,
+        "severity": "High",
+        "queryFrequency": "PT1H",
+        "queryPeriod": "PT1H",
+        "triggerOperator": "GreaterThan",
+        "triggerThreshold": 0,
+        "query": "DeviceNetworkEvents\n| where Timestamp > ago(1h)\n| where RemoteUrl has_any (\"drive.google.com\", \"dropbox.com\", \"mega.nz\", \"box.com\", \"sharepoint.com\", \"1drv.com\")\n| where InitiatingProcessFileName in~ (\"rclone.exe\", \"azcopy.exe\", \"megacmd.exe\")\n| project Timestamp, DeviceId, DeviceName, InitiatingProcessFileName, InitiatingProcessCommandLine, RemoteUrl, RemoteIP, RemotePort",
+        "suppressionDuration": "PT1H",
+        "suppressionEnabled": false,
+        "incidentConfiguration": {
+          "createIncident": true,
+          "groupingConfiguration": {
+            "enabled": false,
+            "reopenClosedIncident": false,
+            "lookbackDuration": "PT5H",
+            "matchingMethod": "Selected",
+            "groupByEntities": [],
+            "groupByAlertDetails": [],
+            "groupByCustomDetails": []
+          }
+        },
+        "eventGroupingSettings": {
+          "aggregationKind": "SingleAlert"
+        },
+        "tactics": [
+          "Exfiltration"
+        ],
+        "techniques": [
+          "T1567.002"
+        ]
+      }
+    }
+  ]
+}

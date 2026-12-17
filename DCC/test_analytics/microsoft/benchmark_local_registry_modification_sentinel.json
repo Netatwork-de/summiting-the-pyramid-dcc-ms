@@ -1,0 +1,51 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "parameters": {
+    "workspace": {
+      "type": "String"
+    }
+  },
+  "resources": [
+    {
+      "type": "Microsoft.OperationalInsights/workspaces/providers/alertRules",
+      "apiVersion": "2023-12-01-preview",
+      "kind": "Scheduled",
+      "name": "[concat(parameters('workspace'),'/Microsoft.SecurityInsights/00000000-0000-4000-8000-000000000102')]",
+      "properties": {
+        "displayName": "Benchmark - Local Registry Modification",
+        "description": "Detects changes to Windows registry locations commonly used for persistence or security policy tampering.",
+        "enabled": true,
+        "severity": "Medium",
+        "queryFrequency": "PT1H",
+        "queryPeriod": "PT1H",
+        "triggerOperator": "GreaterThan",
+        "triggerThreshold": 0,
+        "query": "DeviceRegistryEvents\n| where Timestamp > ago(1h)\n| where ActionType in~ (\"RegistryValueSet\", \"RegistryKeyCreated\", \"RegistryValueDeleted\", \"RegistryKeyDeleted\")\n| where RegistryKey has_any (\"Run\", \"RunOnce\", \"Winlogon\", \"DisableRealtimeMonitoring\", \"DisableAntiSpyware\")\n| project Timestamp, DeviceId, DeviceName, ActionType, RegistryKey, RegistryValueName, RegistryValueData, InitiatingProcessFileName, InitiatingProcessCommandLine",
+        "suppressionDuration": "PT1H",
+        "suppressionEnabled": false,
+        "incidentConfiguration": {
+          "createIncident": true,
+          "groupingConfiguration": {
+            "enabled": false,
+            "reopenClosedIncident": false,
+            "lookbackDuration": "PT5H",
+            "matchingMethod": "Selected",
+            "groupByEntities": [],
+            "groupByAlertDetails": [],
+            "groupByCustomDetails": []
+          }
+        },
+        "eventGroupingSettings": {
+          "aggregationKind": "SingleAlert"
+        },
+        "tactics": [
+          "DefenseEvasion"
+        ],
+        "techniques": [
+          "T1112"
+        ]
+      }
+    }
+  ]
+}

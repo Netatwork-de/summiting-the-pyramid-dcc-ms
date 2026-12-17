@@ -1,0 +1,51 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "parameters": {
+    "workspace": {
+      "type": "String"
+    }
+  },
+  "resources": [
+    {
+      "type": "Microsoft.OperationalInsights/workspaces/providers/alertRules",
+      "apiVersion": "2023-12-01-preview",
+      "kind": "Scheduled",
+      "name": "[concat(parameters('workspace'),'/Microsoft.SecurityInsights/00000000-0000-4000-8000-000000000101')]",
+      "properties": {
+        "displayName": "Benchmark - Email-based Internal Spearphishing",
+        "description": "Detects an internally delivered phishing email followed by a Safe Links click-through.",
+        "enabled": true,
+        "severity": "High",
+        "queryFrequency": "PT1H",
+        "queryPeriod": "P1D",
+        "triggerOperator": "GreaterThan",
+        "triggerThreshold": 0,
+        "query": "let ClickedInternalPhish = UrlClickEvents\n| where Timestamp > ago(1d)\n| where Workload =~ \"Email\"\n| where ThreatTypes has \"Phish\"\n| where IsClickedThrough == true\n| project NetworkMessageId, Timestamp, AccountUpn, Url;\nEmailEvents\n| where Timestamp > ago(1d)\n| where EmailDirection =~ \"Intra-org\"\n| where ThreatTypes has \"Phish\"\n| join kind=inner ClickedInternalPhish on NetworkMessageId\n| project Timestamp, NetworkMessageId, SenderFromAddress, RecipientEmailAddress, Subject, AccountUpn, Url",
+        "suppressionDuration": "PT1H",
+        "suppressionEnabled": false,
+        "incidentConfiguration": {
+          "createIncident": true,
+          "groupingConfiguration": {
+            "enabled": false,
+            "reopenClosedIncident": false,
+            "lookbackDuration": "PT5H",
+            "matchingMethod": "Selected",
+            "groupByEntities": [],
+            "groupByAlertDetails": [],
+            "groupByCustomDetails": []
+          }
+        },
+        "eventGroupingSettings": {
+          "aggregationKind": "SingleAlert"
+        },
+        "tactics": [
+          "LateralMovement"
+        ],
+        "techniques": [
+          "T1534"
+        ]
+      }
+    }
+  ]
+}
