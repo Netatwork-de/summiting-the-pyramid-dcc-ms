@@ -213,6 +213,11 @@ def extract_microsoft_rules(path: Path) -> list[dict[str, Any]]:
     return rules
 
 
+def is_defender_xdr_table(table: str) -> bool:
+    """Return whether a KQL table is part of the Defender XDR hunting schema."""
+    return table.strip().lower() in _DEFENDER_XDR_TABLE_NAMES
+
+
 def _find_json_rules(raw: Any) -> list[dict[str, Any]]:
     if not isinstance(raw, dict):
         raise ValueError("Microsoft analytic JSON must contain a JSON object.")

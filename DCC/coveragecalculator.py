@@ -17,7 +17,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-from analytic_compat import extract_microsoft_rules
+from analytic_compat import extract_microsoft_rules, is_defender_xdr_table
 
 
 BUNDLED_SITE_PACKAGES = (
@@ -144,6 +144,8 @@ FIELD_SCORE_HEADERS = [
     "Matched Sigma Service",
     "Matched Sigma Product",
     "Matched Field",
+    "Matched Defender Table",
+    "Equivalent Sigma Field",
     "Matched Log Source",
     "Matched EventID",
     "Data Component",
@@ -996,12 +998,38 @@ def build_event_context_rows(rule: dict[str, Any], event_rows: list[dict[str, An
 def build_field_score_rows(rule: dict[str, Any], scoring_rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     output_rows: list[dict[str, Any]] = []
     seen_output_rows: set[tuple[str, ...]] = set()
+    uses_defender_xdr_tables = any(
+        is_defender_xdr_table(table) for table in rule.get("detection_tables", [])
+    )
     field_items = [("detection_field", field) for field in rule["detection_fields"]]
     field_items.extend(("detection_filter", field) for field in rule["detection_filters"])
 
     for role, field in field_items:
         context_matches = [row for row in scoring_rows if scoring_context_matches(rule, row)]
         matches = [row for row in context_matches if same_text(field, row.get("Normalized Field Name"))]
+        defender_matches = [row for row in matches if clean_cell(row.get("Defender Table"))]
+        if uses_defender_xdr_tables:
+            matches = defender_matches
+        if uses_defender_xdr_tables and defender_matches:
+            mapping_signatures = {
+                (
+                    normalize_token(row.get("Equivalent Sigma Field")),
+                    normalize_token(row.get("Robustness Score")),
+                    normalize_token(row.get("Precision Score")),
+                )
+                for row in defender_matches
+            }
+            if len(mapping_signatures) == 1:
+                selected = dict(defender_matches[0])
+                selected["Defender Table"] = "; ".join(
+                    sorted(
+                        {clean_cell(row.get("Defender Table")) for row in defender_matches},
+                        key=str.casefold,
+                    )
+                )
+                matches = [selected]
+            else:
+                matches = []
         if matches:
             for match in matches:
                 append_unique_score_row(
@@ -1044,12 +1072,14 @@ def field_score_output_row(rule: dict[str, Any], role: str, field: str, match: d
         "Matched Sigma Service": scoring_row_value(match, SCORING_SERVICE_COLUMNS),
         "Matched Sigma Product": scoring_row_value(match, SCORING_PRODUCT_COLUMNS),
         "Matched Field": clean_cell(match.get("Normalized Field Name")),
+        "Matched Defender Table": clean_cell(match.get("Defender Table")),
+        "Equivalent Sigma Field": clean_cell(match.get("Equivalent Sigma Field")),
         "Matched Log Source": clean_cell(match.get("Log Source")),
         "Matched EventID": clean_cell(match.get("EventID")),
         "Data Component": clean_cell(match.get("Data Component")),
         "OCSF Mapping": clean_cell(match.get("OCSF Mapping") or match.get("OCSF Schema Mapping")),
-        "Robustness Score": clean_cell(match.get("Robustness Score")),
-        "Precision Score": clean_cell(match.get("Precision Score")),
+        "Robustness Score": parse_score_value(match.get("Robustness Score")),
+        "Precision Score": parse_score_value(match.get("Precision Score")),
         "Matched": "yes" if matched else "no",
     }
 
@@ -1724,6 +1754,14 @@ def coverage_percent(matched_count: int, total_count: int) -> str:
 
 
 def scoring_context_matches(rule: dict[str, Any], scoring_row: dict[str, Any]) -> bool:
+    defender_table = clean_cell(scoring_row.get("Defender Table"))
+    if defender_table:
+        rule_tables = {
+            normalize_token(table)
+            for table in rule.get("detection_tables", [])
+            if is_defender_xdr_table(table)
+        }
+        return normalize_token(defender_table) in rule_tables
     return scoring_logsource_matches(rule, scoring_row) and scoring_event_id_matches(rule, scoring_row)
 
 

@@ -42,6 +42,8 @@ Sentinel and Defender KQL query text is preserved, and predicate field reference
 
 The adapter recognizes the published Defender XDR advanced-hunting tables and reads Sentinel/Log Analytics table references generically, so built-in connector tables aren't limited to a hard-coded allowlist. It extracts fields used in predicates, join keys, and `extend`/`let` aliases. Table-specific schema validation is not performed because Sentinel table availability and connector schemas vary by workspace.
 
+The scoring dictionary includes 310 table-specific Defender XDR field equivalences across 65 of the 66 inventoried tables. Scores and OCSF mappings are reused from the equivalent Sigma field where available; the `Equivalent Sigma Field` and `Mapping Basis` columns make the crosswalk auditable. `DeviceTvmInfoGatheringKB` is included for inventory coverage but has no validated Sigma equivalent. Rules querying Defender XDR tables use those table-specific rows, and ambiguous field mappings across joined tables remain unscored. Defender fields without a validated equivalent remain unscored rather than inheriting an unrelated Sigma score.
+
 The table coverage follows Microsoft's [Defender XDR advanced-hunting schema](https://learn.microsoft.com/en-us/defender-xdr/advanced-hunting-schema-tables) and [Azure Monitor Logs table reference](https://learn.microsoft.com/en-us/azure/azure-monitor/reference/tables-category).
 
 For example, process the SigmaHQ Windows process-access rules directly from GitHub:
