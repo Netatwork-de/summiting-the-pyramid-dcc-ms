@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Build score and ATT&CK implementation tables for a Sigma analytic YAML."""
+"""Build score and ATT&CK implementation tables from Sigma and Microsoft analytics."""
 
 from __future__ import annotations
 
@@ -16,6 +16,8 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any
+
+from analytic_compat import extract_microsoft_rules
 
 
 BUNDLED_SITE_PACKAGES = (
@@ -202,7 +204,7 @@ def main() -> None:
     script_dir = Path(__file__).resolve().parent
     parser = argparse.ArgumentParser(
         description=(
-            "Create implementation and field-score tables from a Sigma analytic YAML. "
+            "Create implementation and field-score tables from Sigma YAML or Microsoft Sentinel/Defender rules. "
             "By default, supporting workbooks are loaded from the same directory as this script."
         )
     )
@@ -210,15 +212,16 @@ def main() -> None:
         "analytic_yaml_args",
         nargs="*",
         help=(
-            "One or more Sigma YAML files, directories, or glob patterns. "
+            "One or more Sigma YAML, Sentinel JSON, or Defender Bicep files, directories, or glob patterns. "
             "If only filenames are supplied, the current directory is checked first."
         ),
     )
     parser.add_argument(
         "--analytic-yaml",
+        "--analytic",
         dest="analytic_yaml_opts",
         action="append",
-        help="Path to a Sigma YAML file. Can be used multiple times.",
+        help="Path to a Sigma YAML, Sentinel JSON, or Defender Bicep rule. Can be used multiple times.",
     )
     parser.add_argument(
         "--scoring-workbook",
@@ -270,7 +273,7 @@ def main() -> None:
 
     analytic_inputs = list(args.analytic_yaml_opts or []) + list(args.analytic_yaml_args)
     if not analytic_inputs:
-        parser.error("provide at least one Sigma YAML path, for example: python sigma_analytic_tables.py rule.yml")
+        parser.error("provide at least one analytic path, for example: python coveragecalculator.py rule.yml")
 
     github_download_dir = script_dir / ".github_downloads"
     analytic_paths = expand_analytic_inputs(
@@ -280,10 +283,10 @@ def main() -> None:
         github_token=args.github_token,
     )
     if not analytic_paths:
-        parser.error("no Sigma YAML files were found from the supplied input")
+        parser.error("no supported analytic files were found from the supplied input")
 
     for analytic_path in analytic_paths:
-        require_existing_file(analytic_path, "analytic YAML")
+        require_existing_file(analytic_path, "analytic file")
 
     scoring_workbook = resolve_input_path(args.scoring_workbook, base_dir=script_dir)
     attack_workbook = resolve_input_path(args.attack_workbook, base_dir=script_dir)
@@ -318,29 +321,29 @@ def main() -> None:
     all_analytic_score_rows: list[dict[str, Any]] = []
 
     for analytic_path in analytic_paths:
-        rule = extract_sigma_rule(analytic_path)
-        event_context_rows = build_event_context_rows(rule, event_rows)
-        field_score_rows = build_field_score_rows(rule, scoring_rows)
-        analytic_score_row = build_analytic_score_row(rule, field_score_rows)
-        data_component_candidates = build_data_component_candidates(rule, field_score_rows, event_context_rows)
-        implementation_rows = build_implementation_rows(rule, attack_rows, data_component_candidates)
-        analytic_score_rows = build_analytic_score_rows(rule, analytic_score_row, attack_rows, implementation_rows)
+        for rule in extract_analytic_rules(analytic_path):
+            event_context_rows = build_event_context_rows(rule, event_rows)
+            field_score_rows = build_field_score_rows(rule, scoring_rows)
+            analytic_score_row = build_analytic_score_row(rule, field_score_rows)
+            data_component_candidates = build_data_component_candidates(rule, field_score_rows, event_context_rows)
+            implementation_rows = build_implementation_rows(rule, attack_rows, data_component_candidates)
+            analytic_score_rows = build_analytic_score_rows(rule, analytic_score_row, attack_rows, implementation_rows)
 
-        all_event_context_rows.extend(event_context_rows)
-        all_field_score_rows.extend(field_score_rows)
-        all_implementation_rows.extend(implementation_rows)
-        all_analytic_score_rows.extend(analytic_score_rows)
-        analytic_summaries.append(
-            {
-                "rule": rule,
-                "analytic_score": analytic_score_row,
-                "attack_data_component_candidates": data_component_candidates,
-                "event_context_match_count": len(event_context_rows),
-                "implementation_match_count": len(implementation_rows),
-                "field_score_row_count": len(field_score_rows),
-                "field_score_match_count": sum(1 for row in field_score_rows if row["Matched"] == "yes"),
-            }
-        )
+            all_event_context_rows.extend(event_context_rows)
+            all_field_score_rows.extend(field_score_rows)
+            all_implementation_rows.extend(implementation_rows)
+            all_analytic_score_rows.extend(analytic_score_rows)
+            analytic_summaries.append(
+                {
+                    "rule": rule,
+                    "analytic_score": analytic_score_row,
+                    "attack_data_component_candidates": data_component_candidates,
+                    "event_context_match_count": len(event_context_rows),
+                    "implementation_match_count": len(implementation_rows),
+                    "field_score_row_count": len(field_score_rows),
+                    "field_score_match_count": sum(1 for row in field_score_rows if row["Matched"] == "yes"),
+                }
+            )
 
     matched_implementation_rows = consolidate_implementation_rows(all_implementation_rows)
     technique_coverage_rows = build_technique_coverage_rows(analytic_summaries, attack_rows, matched_implementation_rows)
@@ -430,7 +433,7 @@ def expand_one_analytic_input(
         if is_github_url(input_text):
             github_paths = expand_github_input(input_text, github_download_dir, github_token)
             if not github_paths:
-                raise SystemExit(f"No YAML files found at GitHub URL: {input_text}")
+                raise SystemExit(f"No supported analytic files found at GitHub URL: {input_text}")
             return github_paths
         raise SystemExit(f"Unsupported URL input. Only GitHub URLs are supported: {input_text}")
 
@@ -443,14 +446,14 @@ def expand_one_analytic_input(
 
         for pattern in candidate_patterns:
             matches.extend(Path(match).resolve() for match in glob.glob(pattern))
-        return sorted(path for path in matches if is_yaml_path(path))
+        return sorted(path for path in matches if is_analytic_path(path))
 
     path = resolve_input_path(input_text, base_dir=base_dir)
     if path.is_dir():
         return sorted(
-            [candidate for candidate in path.iterdir() if candidate.is_file() and is_yaml_path(candidate)]
+            [candidate for candidate in path.iterdir() if candidate.is_file() and is_analytic_path(candidate)]
         )
-    return [path] if is_yaml_path(path) else []
+    return [path] if is_analytic_path(path) else []
 
 
 def is_url(path_text: str) -> bool:
@@ -467,8 +470,8 @@ def has_glob_chars(path_text: str) -> bool:
     return any(char in path_text for char in "*?[]")
 
 
-def is_yaml_path(path: Path) -> bool:
-    return path.suffix.lower() in {".yml", ".yaml"}
+def is_analytic_path(path: Path) -> bool:
+    return is_analytic_name(path.name)
 
 
 def expand_github_input(url: str, download_dir: Path, token: str | None) -> list[Path]:
@@ -573,7 +576,7 @@ def download_github_directory(
             continue
         if child.get("type") == "dir":
             downloaded.extend(download_github_directory(owner, repo, ref, clean_cell(child.get("path")), download_dir, token))
-        elif child.get("type") == "file" and is_yaml_name(clean_cell(child.get("name"))):
+        elif child.get("type") == "file" and is_analytic_name(clean_cell(child.get("name"))):
             downloaded.extend(download_github_file_item(child, owner, repo, ref, download_dir, token))
     return sorted(downloaded)
 
@@ -587,7 +590,7 @@ def download_github_file_item(
     token: str | None,
 ) -> list[Path]:
     name = clean_cell(item.get("name"))
-    if not is_yaml_name(name):
+    if not is_analytic_name(name):
         return []
 
     download_url = clean_cell(item.get("download_url"))
@@ -609,8 +612,8 @@ def download_github_raw_url(url: str, download_dir: Path, token: str | None) -> 
 
     owner, repo, ref = parts[0], strip_git_suffix(parts[1]), parts[2]
     repo_path = "/".join(parts[3:])
-    if not is_yaml_name(repo_path):
-        raise SystemExit(f"Raw GitHub URL is not a YAML file: {url}")
+    if not is_analytic_name(repo_path):
+        raise SystemExit(f"Raw GitHub URL is not a supported analytic file: {url}")
 
     local_path = local_github_download_path(download_dir, owner, repo, ref, repo_path)
     download_url_to_file(url, local_path, token)
@@ -671,8 +674,8 @@ def sanitize_path_segment(value: str) -> str:
     return re.sub(r"[^A-Za-z0-9._-]+", "_", value).strip("._") or "ref"
 
 
-def is_yaml_name(name: str) -> bool:
-    return name.lower().endswith((".yml", ".yaml"))
+def is_analytic_name(name: str) -> bool:
+    return name.lower().endswith((".yml", ".yaml", ".json", ".bicep")) and name.lower() != "bicepconfig.json"
 
 
 def resolve_input_path(path_text: str, base_dir: Path | None = None) -> Path:
@@ -761,6 +764,12 @@ def extract_sigma_rule(path: Path) -> dict[str, Any]:
         "detection_blocks": detection_blocks,
         "detection_block_order": detection_block_order,
     }
+
+
+def extract_analytic_rules(path: Path) -> list[dict[str, Any]]:
+    if path.suffix.lower() in {".yml", ".yaml"}:
+        return [extract_sigma_rule(path)]
+    return extract_microsoft_rules(path)
 
 
 def classify_detection_key(key: str) -> str:
@@ -1047,6 +1056,8 @@ def field_score_output_row(rule: dict[str, Any], role: str, field: str, match: d
 
 def build_analytic_score_row(rule: dict[str, Any], field_score_rows: list[dict[str, Any]]) -> dict[str, Any]:
     notes: list[str] = []
+    if rule.get("detection_score_note"):
+        notes.append(clean_cell(rule["detection_score_note"]))
     field_scores, field_score_notes = build_field_score_lookup(field_score_rows)
     notes.extend(field_score_notes)
 

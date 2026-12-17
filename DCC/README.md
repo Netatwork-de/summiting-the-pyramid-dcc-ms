@@ -1,6 +1,6 @@
 # Detection Coverage Calculator
 
-The Detection Coverage Calculator analyzes one or more [Sigma](https://sigmahq.io/) detection rules and produces an Excel workbook that connects those analytics to ATT&CK technique implementations. It also scores analytic fields for robustness and precision, and adds OCSF event/field context where available.
+The Detection Coverage Calculator analyzes [Sigma](https://sigmahq.io/) rules, Microsoft Sentinel analytics rules, and Microsoft Defender custom detection rules. It produces an Excel workbook that connects analytics to ATT&CK technique implementations, scores analytic fields for robustness and precision, and adds OCSF event/field context where available.
 
 ## Requirements
 
@@ -26,11 +26,19 @@ On Windows, activate the environment with:
 
 ## Usage
 
-Run the script from this directory and give it a Sigma YAML file, a directory of YAML files, a glob, or a GitHub URL.
+Run the script from this directory and give it a supported analytic file, a directory, a glob, or a GitHub URL. Supported formats are Sigma `.yml`/`.yaml`, Microsoft Sentinel ARM `.json`, and Defender custom detection `.bicep`.
 
 ```sh
 python3 coveragecalculator.py path/to/rule.yml
 ```
+
+For the included Microsoft examples, run:
+
+```sh
+python3 coveragecalculator.py test_analytics/microsoft
+```
+
+Sentinel and Defender KQL query text is preserved, and predicate field references are extracted for the existing DCC scoring pipeline. KQL query logic itself is not semantically evaluated; Microsoft analytic scores therefore represent extracted-field scoring, not a validation of the detection logic.
 
 For example, process the SigmaHQ Windows process-access rules directly from GitHub:
 
@@ -39,10 +47,10 @@ python3 coveragecalculator.py \
   "https://github.com/SigmaHQ/sigma/tree/master/rules/windows/process_access"
 ```
 
-Multiple inputs may be supplied either positionally or with `--analytic-yaml`:
+Multiple inputs may be supplied either positionally or with `--analytic` (the `--analytic-yaml` option remains available):
 
 ```sh
-python3 coveragecalculator.py rules/windows/*.yml --analytic-yaml rules/custom_rule.yml
+python3 coveragecalculator.py rules/windows/*.yml --analytic rules/custom_rule.bicep
 ```
 
 The default output is `outputs/consolidated_analysis.xlsx`. Set a different output prefix with `--out-prefix`:
@@ -92,5 +100,5 @@ Run `python3 coveragecalculator.py --help` for the complete list of options.
 ## Troubleshooting
 
 - **Missing dependency:** rerun `python3 -m pip install -r requirements.txt` in the active virtual environment.
-- **No Sigma files found:** verify that the path, glob, or GitHub tree URL points to YAML rule files.
+- **No analytic files found:** verify that the path, glob, or GitHub tree URL points to supported rule files.
 - **Missing worksheet or columns:** use the corresponding `--*-sheet` option, or verify that the replacement reference file has the expected schema.
